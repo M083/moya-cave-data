@@ -3,6 +3,7 @@ import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {todayUtc,addDays,slotPath,dayNumber} from './calendar.mjs';
+import {checkSeams} from './seams.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const root=dirname(fileURLToPath(import.meta.url));
 const args=process.argv.slice(2),opts={};
@@ -27,13 +28,14 @@ for(const id of releases) {
   if(release.releaseId!==id||release.generatorFingerprint!==fingerprint||release.configSha256!==hash(config)||release.configHash!==envelope.configHash||hash(hash(config)+'|'+fingerprint).slice(0,16)!==id) throw new Error('Modified immutable release '+id);
   const {generate}=await import(pathToFileURL(join(base,'generator/core.mjs')));
   const {optimize}=await import(pathToFileURL(join(base,'generator/placements.mjs')));
-  const {decode,checkSeams}=await import(pathToFileURL(join(base,'generator/package.mjs')));
+  const {decode}=await import(pathToFileURL(join(base,'generator/package.mjs')));
   for(let delta=-past;delta<=ahead;delta++) {
     const contentDate=addDays(date,delta),relative=slotPath(id,contentDate),dest=join(out,relative);
     const generated=generate(envelope,{date:contentDate,sourceHash:hash(config)});
     const optimized=optimize(generated.bytes,envelope);
     const decoded=decode(optimized.bytes);
-    if(checkSeams(decoded).mismatchedFaces!==0) throw new Error('Mesh seam mismatch');
+    const seams=checkSeams(decoded);
+    if(seams.mismatchedFaces!==0) throw new Error('Mesh seam mismatch '+contentDate+' '+JSON.stringify(seams));
     if(existsSync(dest)) {
       const existing=readFileSync(dest),previous=decode(existing);
       if(previous.header.contentDateJst===contentDate&&!existing.equals(optimized.bytes)) throw new Error('Refusing same-day package replacement');
