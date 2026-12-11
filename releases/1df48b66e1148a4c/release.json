@@ -1,0 +1,18 @@
+{
+  "releaseId": "1df48b66e1148a4c",
+  "configHash": "1d8db4fc7809723371e7043783bfc83358ef1b4af2417e41adb202295495822d",
+  "configSha256": "5a93101d9287dc9c0ae05510f7a3734fbc23ba81f45986b7de4ea157664badd6",
+  "generatorFingerprint": "7159b9bce53e4c8487213c3992930cb2ded95a3c840f7a2d2882528f382e8889",
+  "files": [
+    "core.mjs",
+    "placements.mjs",
+    "package.mjs",
+    "marching-table.json",
+    "fauna-study.mjs",
+    "patrol-study.mjs",
+    "patrol-vents.mjs",
+    "patrol-package.mjs",
+    "fauna-profiles.json"
+  ],
+  "kind": "formuna-patrol"
+}

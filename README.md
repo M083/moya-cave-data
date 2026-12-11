@@ -6,4 +6,4 @@ Enable GitHub Pages with GitHub Actions, then run the Publish daily caves workfl
 
 Local build: node build-site.mjs --date 2026-10-28
 
-Latest release: 6e9f72c19c334dd5
+Latest release: 1df48b66e1148a4c

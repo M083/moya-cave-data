@@ -1,11 +1,15 @@
-import {readFileSync,writeFileSync,mkdirSync,existsSync,readdirSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,existsSync,readdirSync,mkdtempSync,rmSync} from 'node:fs';
 import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
+import {availableParallelism,tmpdir} from 'node:os';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {todayUtc,addDays,slotPath,dayNumber} from './calendar.mjs';
 import {checkSeams} from './seams.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const root=dirname(fileURLToPath(import.meta.url));
+const runNode=promisify(execFile);
 const args=process.argv.slice(2),opts={};
 for(let i=0;i<args.length;i+=2) {
   if(!['--date','--out','--past','--ahead'].includes(args[i])||args[i+1]===undefined||opts[args[i]]!==undefined) throw new Error('Invalid options');
@@ -19,20 +23,49 @@ const releases=JSON.parse(readFileSync(join(root,'releases.json'),'utf8'));
 if(!Array.isArray(releases)||!releases.length||new Set(releases).size!==releases.length) throw new Error('Invalid release list');
 const manifest={formatVersion:1,dateUtc:date,dateBasis:'UTC',slotCount:32,packages:[]};
 let totalBytes=0;
+
+async function buildPatrolDay(base, raw, decode) {
+  const {predictPatrolVents}=await import(pathToFileURL(join(base,'generator/patrol-vents.mjs')));
+  const {addPatrolRoute}=await import(pathToFileURL(join(base,'generator/patrol-package.mjs')));
+  const terrain=decode(raw);
+  const temp=mkdtempSync(join(tmpdir(),'moya-patrol-'));
+  try {
+    const configPath=join(base,'terrain-config.json'), generator=join(base,'generator');
+    const rawPath=join(temp,'terrain.cave'), finalPath=join(temp,'placements.cave');
+    const ventsPath=join(temp,'vents.json'), planPath=join(temp,'route.json');
+    writeFileSync(rawPath,raw);
+    writeFileSync(ventsPath,JSON.stringify({points:predictPatrolVents(terrain,.4)}));
+    const fauna=runNode(process.execPath,[join(generator,'fauna-study.mjs'),rawPath,configPath,join(generator,'fauna-profiles.json'),finalPath]);
+    const route=runNode(process.execPath,[join(generator,'patrol-study.mjs'),rawPath,configPath,ventsPath,planPath,'3.62','daily-plan']);
+    const [faunaResult,routeResult]=await Promise.allSettled([fauna,route]);
+    if(faunaResult.status==='rejected') throw faunaResult.reason;
+    const packed=readFileSync(finalPath);
+    if(routeResult.status==='rejected') {
+      if(!/No broadly connected route|No smooth patrol loop|No patrol spline/.test(routeResult.reason.stderr??'')) throw routeResult.reason;
+      console.warn(`No safe patrol route for ${terrain.header.contentDateJst}; publishing the cave without it.`);
+      return {bytes:packed,patrol:{status:'unavailable'}};
+    }
+    const plan=JSON.parse(readFileSync(planPath,'utf8'));
+    return {bytes:addPatrolRoute(packed,plan),patrol:{status:'ready',points:plan.points.length,approaches:plan.approaches.length}};
+  } finally { rmSync(temp,{recursive:true,force:true}); }
+}
+
 for(const id of releases) {
   if(!/^[0-9a-f]{16}$/.test(id)) throw new Error('Invalid release ID');
   const base=join(root,'releases',id),release=JSON.parse(readFileSync(join(base,'release.json'),'utf8'));
   const files=['core.mjs','placements.mjs','package.mjs','marching-table.json'];
+  const hasPatrol=release.kind==='formuna-patrol';
+  if(hasPatrol) files.push('fauna-study.mjs','patrol-study.mjs','patrol-vents.mjs','patrol-package.mjs','fauna-profiles.json');
   const fingerprint=hash(Buffer.concat(files.flatMap(name=>[Buffer.from(name+'\0'),readFileSync(join(base,'generator',name))])));
   const config=readFileSync(join(base,'terrain-config.json')),envelope=JSON.parse(config);
   if(release.releaseId!==id||release.generatorFingerprint!==fingerprint||release.configSha256!==hash(config)||release.configHash!==envelope.configHash||hash(hash(config)+'|'+fingerprint).slice(0,16)!==id) throw new Error('Modified immutable release '+id);
   const {generate}=await import(pathToFileURL(join(base,'generator/core.mjs')));
   const {optimize}=await import(pathToFileURL(join(base,'generator/placements.mjs')));
   const {decode}=await import(pathToFileURL(join(base,'generator/package.mjs')));
-  for(let delta=-past;delta<=ahead;delta++) {
-    const contentDate=addDays(date,delta),relative=slotPath(id,contentDate),dest=join(out,relative);
+  async function buildDay(contentDate) {
+    const relative=slotPath(id,contentDate),dest=join(out,relative);
     const generated=generate(envelope,{date:contentDate,sourceHash:hash(config)});
-    const optimized=optimize(generated.bytes,envelope);
+    const optimized=hasPatrol ? await buildPatrolDay(base,generated.bytes,decode) : optimize(generated.bytes,envelope);
     const decoded=decode(optimized.bytes);
     const seams=checkSeams(decoded);
     if(seams.mismatchedFaces!==0) throw new Error('Mesh seam mismatch '+contentDate+' '+JSON.stringify(seams));
@@ -43,8 +76,16 @@ for(const id of releases) {
     totalBytes+=optimized.bytes.length;
     if(totalBytes>900000000) throw new Error('Publishing exceeds 900 MB budget; retire old releases explicitly');
     mkdirSync(dirname(dest),{recursive:true});writeFileSync(dest,optimized.bytes);
-    const info={releaseId:id,configHash:envelope.configHash,date:contentDate,seed:decoded.header.seed,path:relative,bytes:optimized.bytes.length,sha256:hash(optimized.bytes)};
-    manifest.packages.push(info);console.log(JSON.stringify(info));
+    const info={releaseId:id,configHash:envelope.configHash,date:contentDate,seed:decoded.header.seed,path:relative,bytes:optimized.bytes.length,sha256:hash(optimized.bytes),
+      ...(hasPatrol ? {patrol:optimized.patrol} : {})};
+    console.log(JSON.stringify(info));
+    return info;
+  }
+  const dates=Array.from({length:past+ahead+1},(_,i)=>addDays(date,i-past));
+  const parallel=hasPatrol ? Math.min(3,availableParallelism()) : 1;
+  for(let i=0;i<dates.length;i+=parallel) {
+    const records=await Promise.all(dates.slice(i,i+parallel).map(buildDay));
+    manifest.packages.push(...records);
   }
 }
 const previews=join(root,'previews');

@@ -1,0 +1,139 @@
+{
+    "profiles": [
+        {
+            "name": "Jellyfish",
+            "ruleId": "6b7a1427b9807238b02620f4444a9698",
+            "motionRadius": {
+                "x": 0.800000011920929,
+                "y": 0.5,
+                "z": 0.6499999761581421
+            },
+            "bodyRadius": 0.8125,
+            "maxPerDepthBand": 12,
+            "group": false,
+            "corridorOf": "",
+            "corridorSwim": false,
+            "surfaceDecoration": false
+        },
+        {
+            "name": "Flapjack octopus",
+            "ruleId": "7e14008312ac507f56eac1ed954e83a8",
+            "motionRadius": {
+                "x": 0.6499999761581421,
+                "y": 0.3799999952316284,
+                "z": 0.699999988079071
+            },
+            "bodyRadius": 0.6174999475479126,
+            "maxPerDepthBand": 12,
+            "group": false,
+            "corridorOf": "",
+            "corridorSwim": false,
+            "surfaceDecoration": false
+        },
+        {
+            "name": "Fish",
+            "ruleId": "00dadab30bf9d0c5109ab00c5e6d74f2",
+            "motionRadius": {
+                "x": 3.4000000953674318,
+                "y": 0.30000001192092898,
+                "z": 2.299999952316284
+            },
+            "bodyRadius": 0.6824999451637268,
+            "maxPerDepthBand": 12,
+            "group": false,
+            "corridorOf": "",
+            "corridorSwim": false,
+            "surfaceDecoration": false
+        },
+        {
+            "name": "Jellyfish group",
+            "ruleId": "2c3fe7a742029338525851ed624e432e",
+            "motionRadius": {
+                "x": 0.8999999761581421,
+                "y": 0.5,
+                "z": 0.699999988079071
+            },
+            "bodyRadius": 2.299999952316284,
+            "maxPerDepthBand": 6,
+            "group": true,
+            "corridorOf": "",
+            "corridorSwim": false,
+            "surfaceDecoration": false
+        },
+        {
+            "name": "Fish school",
+            "ruleId": "91e5ef8aa560a2447707e5af072124fe",
+            "motionRadius": {
+                "x": 4.400000095367432,
+                "y": 0.3499999940395355,
+                "z": 3.5
+            },
+            "bodyRadius": 0.6000000238418579,
+            "maxPerDepthBand": 6,
+            "group": true,
+            "corridorOf": "",
+            "corridorSwim": false,
+            "surfaceDecoration": false
+        },
+        {
+            "name": "Jellyfish corridor",
+            "ruleId": "044a5a4b113aae221204fed31c19a248",
+            "motionRadius": {
+                "x": 0.30399999022483828,
+                "y": 0.1899999976158142,
+                "z": 0.24699999392032624
+            },
+            "bodyRadius": 0.8125,
+            "maxPerDepthBand": 4,
+            "group": false,
+            "corridorOf": "Jellyfish",
+            "corridorSwim": false,
+            "surfaceDecoration": false
+        },
+        {
+            "name": "Flapjack octopus corridor",
+            "ruleId": "c7bb3f5794a79b0dcc768150c7da8f31",
+            "motionRadius": {
+                "x": 0.24699999392032624,
+                "y": 0.1444000005722046,
+                "z": 0.26600000262260439
+            },
+            "bodyRadius": 0.6174999475479126,
+            "maxPerDepthBand": 4,
+            "group": false,
+            "corridorOf": "Flapjack octopus",
+            "corridorSwim": false,
+            "surfaceDecoration": false
+        },
+        {
+            "name": "Fish corridor",
+            "ruleId": "9469b67706751a4330a6a7e085ef1bcd",
+            "motionRadius": {
+                "x": 0.27000001072883608,
+                "y": 0.12999999523162843,
+                "z": 1.649999976158142
+            },
+            "bodyRadius": 0.6824999451637268,
+            "maxPerDepthBand": 4,
+            "group": false,
+            "corridorOf": "Fish",
+            "corridorSwim": true,
+            "surfaceDecoration": false
+        },
+        {
+            "name": "Glowing sponge",
+            "ruleId": "5b39325a8e660039a47ff5612aff01b8",
+            "motionRadius": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+            },
+            "bodyRadius": 0.0,
+            "maxPerDepthBand": 190,
+            "group": false,
+            "corridorOf": "",
+            "corridorSwim": false,
+            "surfaceDecoration": true
+        }
+    ]
+}
