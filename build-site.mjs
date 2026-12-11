@@ -56,6 +56,7 @@ for(const id of releases) {
   const files=['core.mjs','placements.mjs','package.mjs','marching-table.json'];
   const hasPatrol=release.kind==='formuna-patrol';
   if(hasPatrol) files.push('fauna-study.mjs','patrol-study.mjs','patrol-vents.mjs','patrol-package.mjs','fauna-profiles.json');
+  if(hasPatrol && release.files?.includes('seams.mjs')) files.push('seams.mjs');
   const fingerprint=hash(Buffer.concat(files.flatMap(name=>[Buffer.from(name+'\0'),readFileSync(join(base,'generator',name))])));
   const config=readFileSync(join(base,'terrain-config.json')),envelope=JSON.parse(config);
   if(release.releaseId!==id||release.generatorFingerprint!==fingerprint||release.configSha256!==hash(config)||release.configHash!==envelope.configHash||hash(hash(config)+'|'+fingerprint).slice(0,16)!==id) throw new Error('Modified immutable release '+id);
