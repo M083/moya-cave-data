@@ -24,7 +24,7 @@ if(!Array.isArray(releases)||!releases.length||new Set(releases).size!==releases
 const manifest={formatVersion:1,dateUtc:date,dateBasis:'UTC',slotCount:32,packages:[]};
 let totalBytes=0;
 
-async function buildPatrolDay(base, raw, decode) {
+async function buildPatrolDay(base, raw, decode, patrolFallback) {
   const {predictPatrolVents}=await import(pathToFileURL(join(base,'generator/patrol-vents.mjs')));
   const {addPatrolRoute}=await import(pathToFileURL(join(base,'generator/patrol-package.mjs')));
   const terrain=decode(raw);
@@ -36,17 +36,24 @@ async function buildPatrolDay(base, raw, decode) {
     writeFileSync(rawPath,raw);
     writeFileSync(ventsPath,JSON.stringify({points:predictPatrolVents(terrain,.4)}));
     const fauna=runNode(process.execPath,[join(generator,'fauna-study.mjs'),rawPath,configPath,join(generator,'fauna-profiles.json'),finalPath]);
-    const route=runNode(process.execPath,[join(generator,'patrol-study.mjs'),rawPath,configPath,ventsPath,planPath,'3.62','daily-plan']);
+    const planner=mode=>runNode(process.execPath,[join(generator,'patrol-study.mjs'),rawPath,configPath,ventsPath,planPath,'3.62',mode]);
+    const noRoute=error=>/No broadly connected route|No smooth patrol loop|No patrol spline/.test(error.stderr??'');
+    const route=planner('daily-plan').catch(error=>{
+      if(!patrolFallback || !noRoute(error)) throw error;
+      console.log(`Retrying patrol search for ${terrain.header.contentDateJst}`);
+      return planner('daily-retry');
+    });
     const [faunaResult,routeResult]=await Promise.allSettled([fauna,route]);
     if(faunaResult.status==='rejected') throw faunaResult.reason;
     const packed=readFileSync(finalPath);
     if(routeResult.status==='rejected') {
-      if(!/No broadly connected route|No smooth patrol loop|No patrol spline/.test(routeResult.reason.stderr??'')) throw routeResult.reason;
+      if(!noRoute(routeResult.reason)) throw routeResult.reason;
       console.warn(`No safe patrol route for ${terrain.header.contentDateJst}; publishing the cave without it.`);
       return {bytes:packed,patrol:{status:'unavailable'}};
     }
     const plan=JSON.parse(readFileSync(planPath,'utf8'));
-    return {bytes:addPatrolRoute(packed,plan),patrol:{status:'ready',points:plan.points.length,approaches:plan.approaches.length}};
+    return {bytes:addPatrolRoute(packed,plan),patrol:{status:'ready',points:plan.points.length,approaches:plan.approaches.length,
+      ...(plan.searchTier ? {searchTier:plan.searchTier} : {})}};
   } finally { rmSync(temp,{recursive:true,force:true}); }
 }
 
@@ -66,7 +73,7 @@ for(const id of releases) {
   async function buildDay(contentDate) {
     const relative=slotPath(id,contentDate),dest=join(out,relative);
     const generated=generate(envelope,{date:contentDate,sourceHash:hash(config)});
-    const optimized=hasPatrol ? await buildPatrolDay(base,generated.bytes,decode) : optimize(generated.bytes,envelope);
+    const optimized=hasPatrol ? await buildPatrolDay(base,generated.bytes,decode,release.patrolFallback===true) : optimize(generated.bytes,envelope);
     const decoded=decode(optimized.bytes);
     const seams=checkSeams(decoded);
     if(seams.mismatchedFaces!==0) throw new Error('Mesh seam mismatch '+contentDate+' '+JSON.stringify(seams));
