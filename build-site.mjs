@@ -1,4 +1,4 @@
-import {readFileSync,writeFileSync,mkdirSync,existsSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,existsSync,readdirSync} from 'node:fs';
 import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -45,6 +45,19 @@ for(const id of releases) {
     mkdirSync(dirname(dest),{recursive:true});writeFileSync(dest,optimized.bytes);
     const info={releaseId:id,configHash:envelope.configHash,date:contentDate,seed:decoded.header.seed,path:relative,bytes:optimized.bytes.length,sha256:hash(optimized.bytes)};
     manifest.packages.push(info);console.log(JSON.stringify(info));
+  }
+}
+const previews=join(root,'previews');
+if(existsSync(previews)) {
+  const previewOutput=join(out,'previews');
+  mkdirSync(previewOutput,{recursive:true});
+  for(const name of readdirSync(previews)) {
+    if(!/^[a-z0-9-]+\.cave$/.test(name)) throw new Error('Unexpected preview file '+name);
+    const bytes=readFileSync(join(previews,name));
+    if(bytes.length>100000000 || (totalBytes+=bytes.length)>900000000)
+      throw new Error('Preview packages exceed the publishing budget');
+    writeFileSync(join(previewOutput,name),bytes);
+    console.log(JSON.stringify({preview:'previews/'+name,bytes:bytes.length,sha256:hash(bytes)}));
   }
 }
 writeFileSync(join(out,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
