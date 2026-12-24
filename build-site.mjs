@@ -6,11 +6,15 @@ import {availableParallelism,tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {todayUtc,addDays,slotPath,dayNumber} from './calendar.mjs';
+import {publicationIndex,readPublic,reportCoverage,checkedDay} from './delivery.mjs';
 import {checkSeams} from './seams.mjs';
+import {legacyIds,repairFoldedCells,stageFauna} from './legacy-surface.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const root=dirname(fileURLToPath(import.meta.url));
 const runNode=promisify(execFile);
 const args=process.argv.slice(2),opts={};
+const daily=args.length===1 && args[0]==='--daily';
+if(daily) args.pop();
 for(let i=0;i<args.length;i+=2) {
   if(!['--date','--out','--past','--ahead'].includes(args[i])||args[i+1]===undefined||opts[args[i]]!==undefined) throw new Error('Invalid options');
   opts[args[i]]=args[i+1];
@@ -22,20 +26,18 @@ const out=resolve(opts['--out']??join(root,'site'));
 const releases=JSON.parse(readFileSync(join(root,'releases.json'),'utf8'));
 if(!Array.isArray(releases)||!releases.length||new Set(releases).size!==releases.length) throw new Error('Invalid release list');
 const manifest={formatVersion:1,dateUtc:date,dateBasis:'UTC',slotCount:32,packages:[]};
-let dates=Array.from({length:past+ahead+1},(_,i)=>addDays(date,i-past));
-// Restore today's and tomorrow's slots first. Scheduled builds refill the window.
-if(args.length===0 && process.env.GITHUB_EVENT_NAME==='push' && date==='2026-12-24') {
-  dates=[date,addDays(date,1)];
-}
-// Quarantine the failing off-day, never publish an incomplete current day.
-// Explicit local builds still reproduce the failure for diagnosis.
-if(args.length===0 && date!=='2026-12-31' && dates.includes('2026-12-31')) {
-  console.warn('::warning::2026-12-31 is quarantined pending shared-edge validation');
-  dates=dates.filter(day=>day!=='2026-12-31');
-}
 let totalBytes=0;
+const previous=new Map(), failed=[];
+if(daily) {
+  if(existsSync(out) && readdirSync(out).length) throw new Error('Daily output must be empty');
+  const live=JSON.parse(await readPublic('manifest.json'));
+  for(const [path,info] of publicationIndex(live)) previous.set(path,info);
+  reportCoverage('Published',date,releases,live.packages,ahead);
+}
+const dates=Array.from({length:past+ahead+1},(_,i)=>addDays(date,i-past));
+if(daily) dates.sort((a,b)=>Number(a<date)-Number(b<date));
 
-async function buildPatrolDay(base, raw, decode, patrolFallback) {
+async function buildPatrolDay(base, raw, decode, patrolFallback,legacy) {
   const {predictPatrolVents}=await import(pathToFileURL(join(base,'generator/patrol-vents.mjs')));
   const {addPatrolRoute}=await import(pathToFileURL(join(base,'generator/patrol-package.mjs')));
   const terrain=decode(raw);
@@ -46,7 +48,8 @@ async function buildPatrolDay(base, raw, decode, patrolFallback) {
     const ventsPath=join(temp,'vents.json'), planPath=join(temp,'route.json');
     writeFileSync(rawPath,raw);
     writeFileSync(ventsPath,JSON.stringify({points:predictPatrolVents(terrain,.4)}));
-    const fauna=runNode(process.execPath,[join(generator,'fauna-study.mjs'),rawPath,configPath,join(generator,'fauna-profiles.json'),finalPath]);
+    const faunaScript=legacy ? stageFauna(generator,temp) : join(generator,'fauna-study.mjs');
+    const fauna=runNode(process.execPath,[faunaScript,rawPath,configPath,join(generator,'fauna-profiles.json'),finalPath]);
     const planner=mode=>runNode(process.execPath,[join(generator,'patrol-study.mjs'),rawPath,configPath,ventsPath,planPath,'3.62',mode]);
     const noRoute=error=>/No broadly connected route|No smooth patrol loop|No patrol spline/.test(error.stderr??'');
     const route=planner('daily-plan').catch(error=>{
@@ -78,33 +81,51 @@ for(const id of releases) {
   const fingerprint=hash(Buffer.concat(files.flatMap(name=>[Buffer.from(name+'\0'),readFileSync(join(base,'generator',name))])));
   const config=readFileSync(join(base,'terrain-config.json')),envelope=JSON.parse(config);
   if(release.releaseId!==id||release.generatorFingerprint!==fingerprint||release.configSha256!==hash(config)||release.configHash!==envelope.configHash||hash(hash(config)+'|'+fingerprint).slice(0,16)!==id) throw new Error('Modified immutable release '+id);
-  const {generate}=await import(pathToFileURL(join(base,'generator/core.mjs')));
+  const {generate,dailySeed}=await import(pathToFileURL(join(base,'generator/core.mjs')));
   const {optimize}=await import(pathToFileURL(join(base,'generator/placements.mjs')));
   const {decode}=await import(pathToFileURL(join(base,'generator/package.mjs')));
-  async function buildDay(contentDate) {
-    const relative=slotPath(id,contentDate),dest=join(out,relative);
+  async function generateDay(contentDate) {
+    const relative=slotPath(id,contentDate);
     const generated=generate(envelope,{date:contentDate,sourceHash:hash(config)});
-    const optimized=hasPatrol ? await buildPatrolDay(base,generated.bytes,decode,release.patrolFallback===true) : optimize(generated.bytes,envelope);
-    const decoded=decode(optimized.bytes);
-    const seams=checkSeams(decoded);
-    if(seams.mismatchedFaces!==0) throw new Error('Mesh seam mismatch '+contentDate+' '+JSON.stringify(seams));
-    if(existsSync(dest)) {
-      const existing=readFileSync(dest),previous=decode(existing);
-      if(previous.header.contentDateJst===contentDate&&!existing.equals(optimized.bytes)) throw new Error('Refusing same-day package replacement');
+    const legacy=legacyIds.has(id);
+    let raw=generated.bytes;
+    if(legacy && checkSeams(decode(raw)).mismatchedFaces) {
+      raw=repairFoldedCells(raw,decode);
+      if(checkSeams(decode(raw)).mismatchedFaces) throw new Error('Unresolved terrain mismatch '+contentDate);
     }
-    totalBytes+=optimized.bytes.length;
-    if(totalBytes>900000000) throw new Error('Publishing exceeds 900 MB budget; retire old releases explicitly');
-    mkdirSync(dirname(dest),{recursive:true});writeFileSync(dest,optimized.bytes);
+    const optimized=hasPatrol ? await buildPatrolDay(base,raw,decode,release.patrolFallback===true,legacy) : optimize(raw,envelope);
+    const decoded=decode(optimized.bytes);
     const info={releaseId:id,configHash:envelope.configHash,date:contentDate,seed:decoded.header.seed,path:relative,bytes:optimized.bytes.length,sha256:hash(optimized.bytes),
       ...(hasPatrol ? {patrol:optimized.patrol} : {})};
-    console.log(JSON.stringify(info));
+    return {info,bytes:optimized.bytes};
+  }
+  async function buildDay(contentDate) {
+    const context={release,decode,dailySeed,date:contentDate};
+    const entry=await checkedDay(context,previous,()=>generateDay(contentDate),daily?{today:date,failed}:null);
+    if(!entry) return null;
+    const {bytes,info}=entry, dest=join(out,info.path);
+    if(existsSync(dest)) {
+      const existing=readFileSync(dest);
+      if(decode(existing).header.contentDateJst===contentDate&&!existing.equals(bytes))
+        throw new Error('Refusing same-day package replacement');
+    }
+    totalBytes+=bytes.length;
+    if(totalBytes>900000000) throw new Error('Publishing exceeds 900 MB budget; retire old releases explicitly');
+    mkdirSync(dirname(dest),{recursive:true});
+    writeFileSync(dest,bytes);
+    console.log(entry.reused?'Reused '+info.path+' '+info.date:JSON.stringify(info));
     return info;
   }
   const parallel=hasPatrol ? Math.min(3,availableParallelism()) : 1;
   for(let i=0;i<dates.length;i+=parallel) {
     const records=await Promise.all(dates.slice(i,i+parallel).map(buildDay));
-    manifest.packages.push(...records);
+    manifest.packages.push(...records.filter(Boolean));
   }
+}
+if(daily) {
+  const status=reportCoverage('Candidate',date,releases,manifest.packages,ahead);
+  if(!status.consecutive || todayUtc()!==date) throw new Error('Current UTC day missing or changed during build');
+  writeFileSync(join(out,'status.json'),JSON.stringify({dateUtc:date,...status,failed},null,2)+'\n');
 }
 const previews=join(root,'previews');
 if(existsSync(previews)) {

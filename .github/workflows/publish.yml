@@ -2,7 +2,7 @@ name: Publish daily caves
 on:
   push:
     branches: [main]
-    paths: ['build-site.mjs', 'seams.mjs']
+    paths: ['build-site.mjs', 'seams.mjs', 'legacy-surface.mjs', 'delivery.mjs', 'check-route.mjs', 'releases.json']
   workflow_dispatch:
   schedule:
     - cron: '17 2,8,14,20 * * *'
@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: '22'
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
-      - run: node build-site.mjs
+      - run: node build-site.mjs --daily
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: site
