@@ -22,6 +22,17 @@ const out=resolve(opts['--out']??join(root,'site'));
 const releases=JSON.parse(readFileSync(join(root,'releases.json'),'utf8'));
 if(!Array.isArray(releases)||!releases.length||new Set(releases).size!==releases.length) throw new Error('Invalid release list');
 const manifest={formatVersion:1,dateUtc:date,dateBasis:'UTC',slotCount:32,packages:[]};
+let dates=Array.from({length:past+ahead+1},(_,i)=>addDays(date,i-past));
+// Restore today's and tomorrow's slots first. Scheduled builds refill the window.
+if(args.length===0 && process.env.GITHUB_EVENT_NAME==='push' && date==='2026-12-24') {
+  dates=[date,addDays(date,1)];
+}
+// Quarantine the failing off-day, never publish an incomplete current day.
+// Explicit local builds still reproduce the failure for diagnosis.
+if(args.length===0 && date!=='2026-12-31' && dates.includes('2026-12-31')) {
+  console.warn('::warning::2026-12-31 is quarantined pending shared-edge validation');
+  dates=dates.filter(day=>day!=='2026-12-31');
+}
 let totalBytes=0;
 
 async function buildPatrolDay(base, raw, decode, patrolFallback) {
@@ -89,7 +100,6 @@ for(const id of releases) {
     console.log(JSON.stringify(info));
     return info;
   }
-  const dates=Array.from({length:past+ahead+1},(_,i)=>addDays(date,i-past));
   const parallel=hasPatrol ? Math.min(3,availableParallelism()) : 1;
   for(let i=0;i<dates.length;i+=parallel) {
     const records=await Promise.all(dates.slice(i,i+parallel).map(buildDay));
